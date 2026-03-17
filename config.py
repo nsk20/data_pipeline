@@ -9,35 +9,36 @@ from typing import Optional
 @dataclass
 class PipelineConfig:
     """Central configuration for the pipeline."""
-    
+
     # API Keys
     google_api_key: str = field(default_factory=lambda: os.getenv("GOOGLE_PLACES_API_KEY", ""))
-    
+
     # File paths
     cities_csv_path: str = "cities.csv"
     database_path: str = "city_places.db"
-    
+    export_dir: str = "exports"
+
     # Google Places API settings
     google_places_page_size: int = 20
     google_places_max_results_per_query: int = 60  # API limit is 60
     google_places_page_delay: float = 2.0  # seconds between page requests
     google_places_query_delay: float = 1.0  # seconds between different queries
     google_places_city_delay: float = 2.0  # seconds between cities
-    
+
     # Wikipedia settings
     wiki_max_content_chars: int = 10000
     wiki_top_k_results: int = 1
     wiki_delay: float = 1.0  # seconds between Wikipedia requests
-    
+
     # Pipeline settings
     batch_size: int = 10  # Number of cities to process before committing
     max_retries: int = 3
     retry_delay: float = 5.0
-    
+
     # Logging
     log_level: str = "INFO"
     log_file: str = "pipeline.log"
-    
+
     # Language mapping: country_name -> list of Wikipedia language codes to try
     # English is always tried first; these are fallbacks
     country_language_map: dict = field(default_factory=lambda: {
@@ -89,11 +90,11 @@ class PipelineConfig:
         "Iran": ["fa"],
         "Iraq": ["ar"],
     })
-    
+
     def get_fallback_languages(self, country_name: str) -> list:
         """Get fallback Wikipedia languages for a country."""
         return self.country_language_map.get(country_name, [])
-    
+
     def validate(self):
         """Validate configuration."""
         errors = []

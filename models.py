@@ -46,6 +46,8 @@ class Place:
     rating: Optional[float] = None
     user_ratings_total: Optional[int] = None
     types: Optional[str] = None  # JSON string of Google place types
+    editorial_summary: Optional[str] = None  # Google's editorial summary
+    opening_hours: Optional[str] = None  # Formatted opening hours string
     wikipedia_summary: Optional[str] = None
     wikipedia_language: Optional[str] = None
     wikipedia_url: Optional[str] = None
