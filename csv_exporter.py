@@ -1,6 +1,8 @@
 """
-CSV export module for exporting places data from the database.
-Supports filtering by country, city, category group, and category name.
+CSV bulk export module for exporting existing DB data to CSV files.
+This is used for the 'export' CLI command (post-hoc export).
+
+For real-time parallel writing during pipeline runs, see file_writer.py.
 """
 import csv
 import os
@@ -9,38 +11,13 @@ from typing import Optional, List
 from datetime import datetime
 
 from database import Database
+from file_writer import FileWriter, CSV_COLUMNS
 
 logger = logging.getLogger(__name__)
 
-# Column order for exported CSV files
-EXPORT_COLUMNS = [
-    "id",
-    "google_place_id",
-    "name",
-    "formatted_address",
-    "city_id",
-    "city_name",
-    "country_name",
-    "category_name",
-    "category_group",
-    "query_used",
-    "latitude",
-    "longitude",
-    "rating",
-    "user_ratings_total",
-    "types",
-    "editorial_summary",
-    "opening_hours",
-    "wikipedia_summary",
-    "wikipedia_language",
-    "wikipedia_url",
-    "created_at",
-    "updated_at",
-]
-
 
 class CSVExporter:
-    """Export pipeline results to CSV files."""
+    """Export pipeline results from DB to CSV files."""
 
     def __init__(self, db: Database, output_dir: str = "exports"):
         self.db = db
@@ -53,40 +30,21 @@ class CSVExporter:
         city_name: Optional[str] = None,
         category_group: Optional[str] = None,
         category_name: Optional[str] = None,
-        prefix: str = "places"
+        prefix: str = "places",
     ) -> str:
-        """Generate a descriptive filename based on filters."""
         parts = [prefix]
-
         if country_name:
-            parts.append(self._sanitize(country_name))
+            parts.append(FileWriter._sanitize(country_name))
         if city_name:
-            parts.append(self._sanitize(city_name))
+            parts.append(FileWriter._sanitize(city_name))
         if category_group:
-            parts.append(self._sanitize(category_group))
+            parts.append(FileWriter._sanitize(category_group))
         if category_name:
-            parts.append(self._sanitize(category_name))
-
+            parts.append(FileWriter._sanitize(category_name))
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         parts.append(timestamp)
-
         filename = "_".join(parts) + ".csv"
         return os.path.join(self.output_dir, filename)
-
-    @staticmethod
-    def _sanitize(text: str) -> str:
-        """Sanitize text for use in filenames."""
-        return (
-            text.strip()
-            .replace(" ", "_")
-            .replace("/", "-")
-            .replace("\\", "-")
-            .replace("&", "and")
-            .replace(",", "")
-            .replace("'", "")
-            .replace('"', "")
-            .lower()
-        )
 
     def export(
         self,
@@ -95,33 +53,16 @@ class CSVExporter:
         category_group: Optional[str] = None,
         category_name: Optional[str] = None,
         output_path: Optional[str] = None,
-        columns: Optional[List[str]] = None
+        columns: Optional[List[str]] = None,
     ) -> str:
-        """
-        Export places to a CSV file.
-
-        Args:
-            country_name: Filter by country (optional)
-            city_name: Filter by city (optional)
-            category_group: Filter by category group (optional)
-            category_name: Filter by category name (optional)
-            output_path: Custom output file path (optional, auto-generated if None)
-            columns: List of column names to include (optional, all if None)
-
-        Returns:
-            Path to the exported CSV file.
-        """
-        # Determine output path
+        """Export places to a single CSV file."""
         if output_path is None:
             output_path = self._generate_filename(
                 country_name, city_name, category_group, category_name
             )
-
-        # Determine columns
         if columns is None:
-            columns = EXPORT_COLUMNS
+            columns = CSV_COLUMNS
 
-        # Fetch data
         logger.info(
             f"Exporting places to CSV "
             f"(country={country_name}, city={city_name}, "
@@ -132,145 +73,130 @@ class CSVExporter:
             country_name=country_name,
             city_name=city_name,
             category_group=category_group,
-            category_name=category_name
+            category_name=category_name,
         )
 
         if not places:
-            logger.warning("No places found matching the given filters. No CSV created.")
+            logger.warning("No places found matching filters. No CSV created.")
             return ""
 
-        # Write CSV
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
+
         with open(output_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(
                 f,
                 fieldnames=columns,
-                extrasaction="ignore",  # Ignore DB columns not in our list
-                quoting=csv.QUOTE_MINIMAL
+                extrasaction="ignore",
+                quoting=csv.QUOTE_MINIMAL,
             )
             writer.writeheader()
-
             for place in places:
-                # Clean up any None values for cleaner CSV
-                row = {col: place.get(col, "") for col in columns}
-                # Replace None with empty string
-                row = {k: (v if v is not None else "") for k, v in row.items()}
+                row = {col: (place.get(col, "") or "") for col in columns}
                 writer.writerow(row)
 
         file_size = os.path.getsize(output_path)
         logger.info(
             f"Exported {len(places)} places to {output_path} "
-            f"({self._format_size(file_size)})"
+            f"({FileWriter._format_size(file_size)})"
         )
-
         return output_path
 
-    def export_by_city_split(
+    def export_with_hierarchy(
         self,
-        country_name: str,
-        output_dir: Optional[str] = None
-    ) -> List[str]:
+        country_name: Optional[str] = None,
+        output_base: Optional[str] = None,
+    ) -> dict:
         """
-        Export places split into one CSV per city.
-
-        Args:
-            country_name: Country to export
-            output_dir: Directory for output files (optional)
-
-        Returns:
-            List of created file paths.
+        Export from DB into Country/State/City.csv hierarchy.
+        Useful for regenerating the file hierarchy from DB.
         """
-        if output_dir is None:
-            output_dir = os.path.join(
-                self.output_dir,
-                self._sanitize(country_name) + "_by_city"
+        if output_base is None:
+            output_base = os.path.join(self.output_dir, "hierarchical")
+
+        places = self.db.get_all_places(country_name=country_name)
+        if not places:
+            logger.warning("No places found.")
+            return {"files": 0, "places": 0}
+
+        # Group by (country, state, city)
+        grouped = {}
+        for p in places:
+            key = (
+                p.get("country_name", "Unknown"),
+                p.get("state_name", "Unknown") or "Unknown",
+                p.get("city_name", "Unknown"),
             )
-        os.makedirs(output_dir, exist_ok=True)
+            if key not in grouped:
+                grouped[key] = []
+            grouped[key].append(p)
 
-        # Get all places for the country
-        all_places = self.db.get_all_places(country_name=country_name)
+        files_created = 0
+        total_written = 0
 
-        if not all_places:
-            logger.warning(f"No places found for {country_name}")
-            return []
+        for (country, state, city), city_places in sorted(grouped.items()):
+            csv_path = os.path.join(
+                output_base,
+                FileWriter._sanitize(country),
+                FileWriter._sanitize(state),
+                FileWriter._sanitize(city) + ".csv",
+            )
+            os.makedirs(os.path.dirname(csv_path), exist_ok=True)
 
-        # Group by city
-        by_city = {}
-        for place in all_places:
-            city = place.get("city_name", "Unknown")
-            if city not in by_city:
-                by_city[city] = []
-            by_city[city].append(place)
-
-        created_files = []
-        for city, places in sorted(by_city.items()):
-            filename = f"{self._sanitize(city)}.csv"
-            filepath = os.path.join(output_dir, filename)
-
-            with open(filepath, "w", newline="", encoding="utf-8") as f:
+            with open(csv_path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(
                     f,
-                    fieldnames=EXPORT_COLUMNS,
+                    fieldnames=CSV_COLUMNS,
                     extrasaction="ignore",
-                    quoting=csv.QUOTE_MINIMAL
+                    quoting=csv.QUOTE_MINIMAL,
                 )
                 writer.writeheader()
-                for place in places:
-                    row = {col: place.get(col, "") for col in EXPORT_COLUMNS}
-                    row = {k: (v if v is not None else "") for k, v in row.items()}
+                for place in city_places:
+                    row = {col: (place.get(col, "") or "") for col in CSV_COLUMNS}
                     writer.writerow(row)
 
-            created_files.append(filepath)
-            logger.debug(f"  Exported {len(places)} places for {city}")
+            files_created += 1
+            total_written += len(city_places)
 
         logger.info(
-            f"Exported {len(all_places)} places across {len(created_files)} "
-            f"city files in {output_dir}"
+            f"Hierarchical export: {total_written} places in "
+            f"{files_created} files under {output_base}"
         )
-        return created_files
+        return {"files": files_created, "places": total_written, "path": output_base}
 
     def export_summary_report(
         self,
         country_name: Optional[str] = None,
-        output_path: Optional[str] = None
+        output_path: Optional[str] = None,
     ) -> str:
-        """
-        Export a summary report CSV with aggregated counts per city+category.
-
-        Args:
-            country_name: Filter by country (optional)
-            output_path: Custom output path (optional)
-
-        Returns:
-            Path to the summary CSV file.
-        """
+        """Export a summary report CSV with aggregated counts."""
         if output_path is None:
             parts = ["summary_report"]
             if country_name:
-                parts.append(self._sanitize(country_name))
+                parts.append(FileWriter._sanitize(country_name))
             parts.append(datetime.now().strftime("%Y%m%d_%H%M%S"))
             output_path = os.path.join(self.output_dir, "_".join(parts) + ".csv")
 
         places = self.db.get_all_places(country_name=country_name)
-
         if not places:
             logger.warning("No places found for summary report.")
             return ""
 
-        # Aggregate
         summary = {}
         for place in places:
             key = (
                 place.get("country_name", ""),
+                place.get("state_name", ""),
                 place.get("city_name", ""),
                 place.get("category_group", ""),
-                place.get("category_name", "")
+                place.get("category_name", ""),
             )
             if key not in summary:
                 summary[key] = {
                     "country_name": key[0],
-                    "city_name": key[1],
-                    "category_group": key[2],
-                    "category_name": key[3],
+                    "state_name": key[1],
+                    "city_name": key[2],
+                    "category_group": key[3],
+                    "category_name": key[4],
                     "place_count": 0,
                     "avg_rating": 0.0,
                     "with_wikipedia": 0,
@@ -284,10 +210,12 @@ class CSVExporter:
                 s["total_ratings"] += 1
             if place.get("wikipedia_summary"):
                 s["with_wikipedia"] += 1
-            if place.get("editorial_summary") and place["editorial_summary"] != "No summary available":
+            if (
+                place.get("editorial_summary")
+                and place["editorial_summary"] != "No summary available"
+            ):
                 s["with_editorial"] += 1
 
-        # Calculate averages
         for s in summary.values():
             if s["total_ratings"] > 0:
                 s["avg_rating"] = round(s["avg_rating"] / s["total_ratings"], 2)
@@ -295,28 +223,23 @@ class CSVExporter:
                 s["avg_rating"] = None
             del s["total_ratings"]
 
-        # Write
         report_columns = [
-            "country_name", "city_name", "category_group", "category_name",
-            "place_count", "avg_rating", "with_wikipedia", "with_editorial"
+            "country_name", "state_name", "city_name",
+            "category_group", "category_name",
+            "place_count", "avg_rating", "with_wikipedia", "with_editorial",
         ]
+
+        os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
         with open(output_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=report_columns, quoting=csv.QUOTE_MINIMAL)
+            writer = csv.DictWriter(
+                f, fieldnames=report_columns, quoting=csv.QUOTE_MINIMAL
+            )
             writer.writeheader()
-            for row in sorted(summary.values(), key=lambda x: (x["country_name"], x["city_name"])):
+            for row in sorted(
+                summary.values(),
+                key=lambda x: (x["country_name"], x["state_name"], x["city_name"]),
+            ):
                 writer.writerow(row)
 
-        logger.info(
-            f"Summary report: {len(summary)} rows written to {output_path}"
-        )
+        logger.info(f"Summary report: {len(summary)} rows written to {output_path}")
         return output_path
-
-    @staticmethod
-    def _format_size(size_bytes: int) -> str:
-        """Format file size for display."""
-        if size_bytes < 1024:
-            return f"{size_bytes} B"
-        elif size_bytes < 1024 * 1024:
-            return f"{size_bytes / 1024:.1f} KB"
-        else:
-            return f"{size_bytes / (1024 * 1024):.1f} MB"

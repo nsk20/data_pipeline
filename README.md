@@ -56,21 +56,54 @@ Caches Wikipedia lookups to avoid redundant API calls.
 
 
 # Architecture
-┌──────────────────────────────────────────────────────┐
-│                    CLI (cli.py)                      │
-│  Parse args → Configure → Dispatch                   │
-└──────────────────┬───────────────────────────────────┘
-                   │
-┌──────────────────▼───────────────────────────────────┐
-│              Pipeline (pipeline.py)                  │
-│  Orchestrates: CSV → Google → Wikipedia → DB         │
-└──────┬──────────────┬───────────────┬────────────────┘
-       │              │               │
-┌──────▼──────┐ ┌─────▼──────┐ ┌──────▼──────┐
-│   Google    │ │ Wikipedia  │ │  Database   │
-│   Places    │ │  Client    │ │  (SQLite)   │
-│   Client    │ │            │ │             │
-└─────────────┘ └────────────┘ └─────────────┘
+                         ┌──────────────────────────────────┐
+                         │          CLI (cli.py)            │
+                         │  Parse args → Configure → Run    │
+                         └──────────────┬───────────────────┘
+                                        │
+                         ┌──────────────▼───────────────────┐
+                         │      Pipeline (pipeline.py)      │
+                         │  For each city+category:         │
+                         └──┬──────────┬──────────┬─────────┘
+                            │          │          │
+              ┌─────────────▼──┐   ┌───▼───┐   ┌──▼───────────┐
+              │ Google Places  │   │  DB   │   │ File Writer  │
+              │   Client       │   │SQLite │   │ (file_writer)│
+              │                │   │       │   │              │
+              │ → search       │   │→write │   │ → CSV append │
+              │ → paginate     │   │→track │   │ → MD append  │
+              │ → parse        │   │→cache │   │              │
+              └───────┬────────┘   └───┬───┘   └──┬───────┬───┘
+                      │                │          │       │
+                      │           ┌────▼────┐     │       │
+                      │           │Wikipedia│     │       │
+                      │           │ Client  │─────┘       │
+                      │           │         │  (writes    │
+                      │           │→ EN     │   to DB +   │
+                      │           │→ local  │   MD in     │
+                      │           │→ cache  │   parallel) │
+                      │           └─────────┘             │
+                      │                                   │
+                      ▼                                   ▼
+            ┌─────────────────┐              ┌────────────────────┐
+            │  API Response   │              │   output/          │
+            │  (JSON)         │              │   ├── csv/         │
+            │                 │              │   │   └── Country/ │
+            │  places.id      │              │   │       └── State│
+            │  displayName    │              │   │           └── C│
+            │  editorial...   │              │   └── markdown/    │
+            │  openingHours   │              │       └── Country/ │
+            └─────────────────┘              │           └── State│
+                                             │               └── C│
+                                             └────────────────────┘
+
+DATA FLOW (per city+category):
+  1. Google API  →  List[Place]
+  2. List[Place] →  DB (INSERT)          ← simultaneous
+  3. List[Place] →  CSV (APPEND)         ← simultaneous
+  4. List[Place] →  MD  (APPEND)         ← simultaneous
+  5. Wikipedia   →  DB (UPDATE)          ← simultaneous
+  6. Wikipedia   →  MD (APPEND section)  ← simultaneous
 
 
 ## 💰 API Cost Considerations

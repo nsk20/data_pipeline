@@ -31,12 +31,13 @@ class City:
 @dataclass
 class Place:
     """Represents a place discovered via Google Places API."""
-    place_id: Optional[int] = None  # DB auto-increment
+    place_id: Optional[int] = None
     google_place_id: Optional[str] = None
     name: str = ""
     formatted_address: Optional[str] = None
     city_id: Optional[int] = None
     city_name: Optional[str] = None
+    state_name: Optional[str] = None
     country_name: Optional[str] = None
     category_name: Optional[str] = None
     category_group: Optional[str] = None
@@ -45,9 +46,9 @@ class Place:
     longitude: Optional[float] = None
     rating: Optional[float] = None
     user_ratings_total: Optional[int] = None
-    types: Optional[str] = None  # JSON string of Google place types
-    editorial_summary: Optional[str] = None  # Google's editorial summary
-    opening_hours: Optional[str] = None  # Formatted opening hours string
+    types: Optional[str] = None
+    editorial_summary: Optional[str] = None
+    opening_hours: Optional[str] = None
     wikipedia_summary: Optional[str] = None
     wikipedia_language: Optional[str] = None
     wikipedia_url: Optional[str] = None
@@ -60,11 +61,12 @@ class PipelineProgress:
     """Tracks pipeline progress for resumability."""
     id: Optional[int] = None
     country_name: str = ""
+    state_name: Optional[str] = None
     city_id: int = 0
     city_name: str = ""
     category_group: Optional[str] = None
     category_name: Optional[str] = None
-    status: str = "pending"  # pending, in_progress, completed, failed
+    status: str = "pending"
     places_found: int = 0
     error_message: Optional[str] = None
     started_at: Optional[str] = None
