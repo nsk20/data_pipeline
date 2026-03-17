@@ -1,0 +1,50 @@
+#Run Pipeline for a Country
+python main.py run --country Germany
+
+#Run for a Specific City
+python main.py run --country Germany --city Berlin
+
+#Run Specific Categories Only
+python main.py run --country Germany --city Munich \
+  --groups "Cultural Heritage" "Nature & Outdoors"
+
+#By specific category name
+python main.py run --country Japan --city Tokyo \
+  --categories "Museums & Galleries" "Parks & Gardens"
+
+#Skip Wikipedia (faster, Google Places only)
+python main.py run --country Germany --no-wiki
+Run Wikipedia Enrichment Separately
+Bash
+
+#Enrich all places missing Wikipedia data
+python main.py enrich-wiki --country Germany
+
+#Enrich for a specific city
+python main.py enrich-wiki --country Germany --city Berlin
+
+#View Statistics
+python main.py stats
+
+#List Available Data
+## List all countries in CSV
+python main.py list-countries
+
+## List cities in a country
+python main.py list-cities --country Germany
+
+## List all place categories
+python main.py list-categories
+
+Additional Options
+# Custom CSV and database paths
+python main.py run --country Germany --csv /path/to/cities.csv --db /path/to/output.db
+
+# Verbose logging
+python main.py --log-level DEBUG run --country Germany --city Berlin
+
+# Force re-run (don't skip completed tasks)
+python main.py run --country Germany --city Berlin --no-skip
+
+# Pass API key directly
+python main.py run --country Germany --api-key "your-key"
